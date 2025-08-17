@@ -1,0 +1,7 @@
+*__pycache__*
+_local-storage/*
+assets/*
+.venv
+.vscode
+.idea
+.env

@@ -1,0 +1,9 @@
+from typing                             import Protocol, List
+from langchain_core.embeddings          import Embeddings
+from langchain_core.documents           import Document
+from langchain_community.vectorstores   import VectorStore
+
+class VectorStoreProtocol(Protocol):
+    def from_documents(self, docs: List[Document], emb: Embeddings, persist_path: str) -> VectorStore: ...
+    def load          (self, persist_path: str,       emb: Embeddings)                            -> VectorStore: ...
+    def persist       (self, store: VectorStore,      persist_path: str)                          -> None: ...
