@@ -1,8 +1,8 @@
 import os, atexit
 
-from _bootstrap             import get_chat_service
-from app.ai.chain_types     import ChainType
-from app.ai.chat_response import ChatResponse
+from app.modules.chat.services  import get_chat_service
+from app.ai.chain_types         import ChainType
+from app.ai.chat_response       import ChatResponse
 
 chatService         = get_chat_service()
 

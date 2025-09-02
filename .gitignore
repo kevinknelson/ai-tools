@@ -5,3 +5,4 @@ assets/*
 .vscode
 .idea
 .env
+.github

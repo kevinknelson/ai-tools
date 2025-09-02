@@ -1,5 +1,5 @@
 import os
-from app.ai.ui import UiBuild
+from app.modules.chat.ui import UiBuild
 
 if __name__ == "__main__":
     app = UiBuild().render()

@@ -1,36 +1,42 @@
-from app.compat                                 import StrEnum
-from typing                                     import Optional, Union, Dict, Any
-import os
-from langchain_openai                           import ChatOpenAI
-from langchain_core.language_models             import BaseLanguageModel
-from langchain_core.output_parsers              import StrOutputParser
-from langchain_core.runnables                   import Runnable
-from langchain_core.prompts                     import ChatPromptTemplate, PromptTemplate
-from app.ai.chat_protocol                       import ChatProtocol
-from app.ai.chat_response                       import ChatResponse
+from typing                         import Any, Dict, Optional, Union
+from langchain_core.language_models import BaseLanguageModel
+from langchain_core.output_parsers import StrOutputParser
+from langchain_core.prompts import ChatPromptTemplate, PromptTemplate
+from langchain_core.runnables import Runnable
+from langchain_openai               import ChatOpenAI
+from app.compat                     import StrEnum
+
+from .abstract_chat_adapter         import AbstractChatAdapter
+
+from app.ai.chat_response import ChatResponse
+from app.ai.chat_protocol import ChatProtocol
+
 
 class OpenAIChatModels(StrEnum):
-    GPT35Turbo  = "gpt-3.5-turbo"
-    GPT4oMini   = "gpt-4o-mini"
-    GPT4o       = "gpt-4o"
+    GPT35Turbo = "gpt-3.5-turbo"   # TODO: confirm project default(s)
 
-class OpenAIChatAdapter(ChatProtocol):
-    Model = OpenAIChatModels
+
+class OpenAIChatAdapter(AbstractChatAdapter):
+    """
+    OpenAI chat adapter backed by langchain_openai.ChatOpenAI.
+    Relies on environment variables by default (OPENAI_API_KEY, etc.).
+    """
 
     def __init__(self,
-                 model      : "OpenAIChatAdapter.Model" = Model.GPT35Turbo,
-                 temperature: float = 0.0,
-                 timeout    : Optional[int] = 60,
-                 api_key    : Optional[str] = None):
-        self._model_id   : str                         = model
-        self._provider   : str                         = "openai"
-        self._client     : Optional[BaseLanguageModel] = None
-        self._temp       : float                       = temperature
-        self._max_tokens : Optional[int]               = None
-        self._top_p      : Optional[float]             = None
-        self._timeout    : Optional[int]               = timeout
-        self._system     : str                         = "You are a concise, helpful assistant."
-        self._api_key    : Optional[str]               = api_key
+                 model_id     : str   = "gpt-3.5-turbo",
+                 temperature  : float = 0.0,
+                 *,
+                 api_key      : Optional[str] = None,
+                 organization : Optional[str] = None,
+                 base_url     : Optional[str] = None,
+                 model_kwargs : Optional[Dict[str, Any]] = None,
+                 system       : str   = "You are a concise, helpful assistant."):
+        super().__init__(provider="openai", model_id=model_id, temperature=temperature)
+        self._api_key      = api_key
+        self._organization = organization
+        self._base_url     = base_url
+        self._model_kwargs = dict(model_kwargs or {})
+        self.set_system_prompt(system)
 
     @property
     def model_id(self) -> str:      return self._model_id
@@ -48,21 +54,26 @@ class OpenAIChatAdapter(ChatProtocol):
         os.environ.setdefault("OPENAI_API_KEY", key)
 
     def _build_client(self) -> BaseLanguageModel:
-        self._ensure_model_present()
         params: Dict[str, Any] = {
             "model"      : self._model_id,
             "temperature": self._temp,
-            "timeout"    : self._timeout,
         }
-        if self._max_tokens is not None: params["max_tokens"] = self._max_tokens
-        if self._top_p      is not None: params["top_p"]      = self._top_p
-        try:
-            return ChatOpenAI(**params)
-        except Exception as e:
-            raise RuntimeError(
-                f"Failed to initialize OpenAI chat model '{self._model_id}'. "
-                f"Check API key, network, and model availability."
-            ) from e
+        if self._top_p is not None:
+            params["top_p"] = self._top_p
+        if self._max_tokens is not None:
+            params["max_tokens"] = self._max_tokens
+
+        # Optional explicit auth/config overrides; env vars are used if None
+        if self._api_key is not None:
+            params["api_key"] = self._api_key
+        if self._organization is not None:
+            params["organization"] = self._organization
+        if self._base_url is not None:
+            params["base_url"] = self._base_url
+        if self._model_kwargs:
+            params.update(self._model_kwargs)
+
+        return ChatOpenAI(**params)
 
     def get_client(self) -> BaseLanguageModel:
         if self._client is None:

@@ -1,20 +1,20 @@
 import os, gradio as gr
-from dataclasses import dataclass, replace
-from typing      import List, Dict, Any, Optional, Union, Tuple
+from dataclasses                                        import dataclass, replace
+from typing                                             import List, Dict, Any, Optional, Union, Tuple
 
-from _bootstrap import get_embedding_service
+from app.modules.tooled_chat.services                   import get_embedding_service
 
-from app.ai.services.chat_service import ChatService
-from app.ai.chain_types           import ChainType
-from app.ai.chat_protocol         import ChatProtocol
-from app.ai.chat_response         import ChatResponse
+from app.ai.services.chat_service                       import ChatService
+from app.ai.chain_types                                 import ChainType
+from app.ai.chat_protocol                               import ChatProtocol
+from app.ai.chat_response                               import ChatResponse
 
-from app.ai.chat_adapters.openai_chat_adapter        import OpenAIChatAdapter, OpenAIChatModels
-from app.ai.chat_adapters.ollama_chat_adapter        import OllamaChatAdapter, OllamaChatModels
-from app.ai.chat_adapters.transformers_chat_adapter  import TransformersChatAdapter, TransformersChatModels
+from app.ai.chat_adapters.openai_chat_adapter           import OpenAIChatAdapter, OpenAIChatModels
+from app.ai.chat_adapters.ollama_chat_adapter           import OllamaChatAdapter, OllamaChatModels
+from app.ai.chat_adapters.transformers_chat_adapter     import TransformersChatAdapter, TransformersChatModels
 
-from langchain_core.prompts         import ChatPromptTemplate
-from langchain_core.output_parsers  import StrOutputParser
+from langchain_core.prompts                             import ChatPromptTemplate
+from langchain_core.output_parsers                      import StrOutputParser
 
 
 # -------------------------

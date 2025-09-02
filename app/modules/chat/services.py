@@ -7,11 +7,14 @@ from app.ai.services.embedding_service               import EmbeddingService
 from app.ai.vectorstore_adapters.faiss_adapter       import FaissAdapter
 from app.ai.embedding_adapters.openai_adapter        import OpenAIAdapter, OpenAIEmbeddingModels
 from app.ai.chat_adapters.openai_chat_adapter        import OpenAIChatAdapter, OpenAIChatModels
+from dotenv                                          import load_dotenv
+
+load_dotenv(dotenv_path=".env", override=True)
 
 @lru_cache(maxsize=1)
 def get_embedding_service() -> EmbeddingService:
     embedPath       = "_local-storage/chat-index"
-    assetPath       = "assets"
+    assetPath       = "app/modules/chat/assets"
     embeddingModel  = OpenAIAdapter(OpenAIEmbeddingModels.Small)
     vectorStore     = FaissAdapter()
 

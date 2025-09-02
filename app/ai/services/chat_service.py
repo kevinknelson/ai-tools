@@ -36,7 +36,6 @@ class ChatService:
         action  = "Setting" if self._qa_chain is None else "Changing"
         print(f"{prefix}**** ℹ️ {action}: {message} ****")
 
-    # ---------------- core config ----------------
     def setChatModel(self, chat_model: ChatProtocol):
         self.outputSettingLog(f"_chat model = {chat_model.provider}:{chat_model.model_id}")
         self._chat       = chat_model
@@ -62,7 +61,6 @@ class ChatService:
         self._is_changed      = True
         return self
 
-    # ------------- passthrough to ChatProtocol -------------
     def setTemperature(self, temperature: float):
         assert self._chat is not None, "chat model not configured"
         self._chat.set_temperature(temperature)
@@ -80,6 +78,12 @@ class ChatService:
         self._chat.set_top_p(top_p)
         self._is_changed = True
         return self
+    
+    def setTools(self, tools: List[Dict[str, Any]] | None, tool_choice: str = "auto"):
+        assert self._chat is not None, "chat model not configured"
+        self._chat.set_tools(tools, tool_choice)
+        self._is_changed = True
+        return self
 
     def setSystemPrompt(self, system: str):
         assert self._chat is not None, "chat model not configured"
@@ -87,7 +91,6 @@ class ChatService:
         self._is_changed = True
         return self
 
-    # ---------------- internals ----------------
     def _build_chain(self):
         if self._is_changed and self._qa_chain is not None:
             self._forceReset()
@@ -120,7 +123,6 @@ class ChatService:
                 continue
         return self._qa_chain.invoke({"query": q})
 
-    # ---------------- calls ----------------
     def ask(self, question: str) -> ChatResponse:
         self._build_chain()
         try:
@@ -133,12 +135,25 @@ class ChatService:
             traceback.print_exc()
             return ChatResponse(question=question, answer="", meta={"error": str(e)})
 
-    def ask_with_sources(self, question: str) -> ChatResponse:
+    def ask_with_sources(self, question: str, prompt_template: Optional[str] = None) -> ChatResponse:
         self._build_chain()
         try:
-            result  = self._invoke_chain(question)
+            if prompt_template:
+                # do retrieval manually to format context
+                retriever = self._vectorstore.as_retriever(search_kwargs={"k": self._result_count})
+                docs: List[Document] = retriever.get_relevant_documents(question)
+                context = "\n\n".join(d.page_content for d in docs)
+                prompt  = prompt_template.format(context=context, question=question)
+
+                result  = self._invoke_chain(prompt)
+            else:
+                result  = self._invoke_chain(question)
+                docs    : List[Document] = result.get("source_documents") or []
+
             answer  = result["result"]
-            docs    : List[Document] = result.get("source_documents") or []
+            if not prompt_template:
+                docs = result.get("source_documents") or []
+
             sources = []
             for d in docs:
                 meta    = d.metadata or {}
@@ -146,18 +161,20 @@ class ChatService:
                 page    = meta.get("page")
                 snippet = (d.page_content or "")[:300].replace("\n", " ")
                 sources.append({"source": source, "page": page, "snippet": snippet})
+
             return ChatResponse(
                 question = question,
                 answer   = answer,
-                meta     = {"chain_type": self._chain_type, "k": self._result_count,
-                            "score_threshold": self._score_threshold, "sources": sources}
+                meta     = {"chain_type": self._chain_type,
+                            "k": self._result_count,
+                            "score_threshold": self._score_threshold,
+                            "sources": sources}
             )
         except Exception as e:
             import traceback
             traceback.print_exc()
             return ChatResponse(question=question, answer="", meta={"error": str(e)})
 
-    # ---------------- teardown ----------------
     def close(self):
         self._qa_chain    = None
         self._vectorstore = None

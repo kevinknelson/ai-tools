@@ -14,15 +14,16 @@ from app.ai.index_meta                                     import IndexMetadata,
 
 class EmbeddingService:
     def __init__(self):
-        self._embeddingModel : Optional[EmbeddingProtocol]      = None
-        self._embeddings     : Optional[Embeddings]             = None
-        self._adapter        : Optional[VectorStoreProtocol]    = None
-        self._persist_path   : Optional[str]                    = None
-        self._chunk_size     : int                              = 1000
-        self._chunk_overlap  : int                              = 200
-        self._documents      : List[Document]                   = []
-        self._vectorstore    : Optional[VectorStore]            = None
-        self.assets_dir      : Optional[str]                    = None
+        self._embeddingModel        : Optional[EmbeddingProtocol]      = None
+        self._embeddings            : Optional[Embeddings]             = None
+        self._adapter               : Optional[VectorStoreProtocol]    = None
+        self._persist_path          : Optional[str]                    = None
+        self._chunk_size            : int                              = 1000
+        self._chunk_overlap         : int                              = 200
+        self._documents             : List[Document]                   = []
+        self._vectorstore           : Optional[VectorStore]            = None
+        self.assets_dir             : Optional[Path]                   = None
+        self.accepted_file_types    : List[str]                        = [".pdf", ".txt", ".md", ".csv", ".tsv"]
 
     @classmethod
     def with_config(cls,
@@ -37,33 +38,54 @@ class EmbeddingService:
         inst._persist_path    = persist_path
         inst._chunk_size      = 1000
         inst._chunk_overlap   = 200
-        inst.assets_dir       = assets_dir
+        inst.assets_dir       = Path(assets_dir) if assets_dir else None
         return inst
+
+    def add_asset(self, tempFilePath: str):
+        if( self.assets_dir is None ):
+            raise ValueError("assets_dir is not configured for this EmbeddingService.")
+
+        src = Path(tempFilePath)
+        if( not src.exists() ):
+            raise FileNotFoundError(f"Uploaded file not found: {src}")
+
+        if( src.suffix.lower() not in self.accepted_file_types ):
+            raise ValueError(f"Unsupported file type: {src.suffix}. Allowed: {', '.join(self.accepted_file_types)}")
+
+        dest = self.assets_dir / src.name
+
+        import shutil
+        shutil.copy2(src, dest)
+
+        print(f"📥 Added asset: {dest}")
+        return str(dest)
 
     def load_assets(self):
         project_root    = Path().resolve()
         
         if( self.assets_dir is None ):
-            raise Exception("Optional param assets_dir was not defined. Please define it when configuring EmbeddingService")
+            raise ValueError("You cannot call load_assets unless you have defined the assets_dir (optional EmbeddingService parameter)")
         
-        if( not (project_root / "app").exists() or not (self.assets_dir).exists() ):
-            raise Exception("You must execute from the chat project's root folder and have the app/ and assets/ sources loaded")
+        if( not (self.assets_dir).exists() ):
+            raise FileNotFoundError(f"The assets_dir ({self.assets_dir}) could not be found.")
         
         if( str(project_root) not in sys.path ):
             sys.path.insert(0, str(project_root))
 
-        files       = [str(p) for p in self.assets_dir.glob("*") if p.suffix.lower() in (".pdf", ".txt", ".md")]
+        files       = [str(p) for p in self.assets_dir.glob("*") if p.suffix.lower() in self.accepted_file_types]
 
         if not files:
-            raise FileNotFoundError(f"No .pdf, .txt, or .md files found in {self.assets_dir}")
+            raise FileNotFoundError(f"No acceptable file types found in {self.assets_dir}")
         
         print(f"Found {len(files)} file(s) in {self.assets_dir}")
         
         for f in files:
             print(" -", Path(f).name)
 
-        self.load_from_paths(*files).embed()
+        self.load_from_paths(*files)
         print("✅ Index built at _local-storage/chat-index")
+
+        return self
 
     def set_chunk_size(self, size: int, overlap: int):
         self._chunk_size     = size
@@ -71,23 +93,74 @@ class EmbeddingService:
         return self
       
     def load_documents(self, documents: List[Document]):
-        self._documents = documents
+        self._documents.extend(documents)
         return self
 
     def load_from_paths(self, *file_paths: str):
-        docs : List[Document] = []
+        docs: List[Document] = []
         for path in file_paths:
-            ext    = os.path.splitext(path)[-1].lower()
-            loader = TextLoader(path) if ext in (".md", ".txt") else PyPDFLoader(path) if ext == ".pdf" else None
-            if not loader:
-                print(f"⚠️ Skipping unsupported file type: {path}")
+            ext = os.path.splitext(path)[-1].lower()
+
+            # Text and PDF (existing behavior)
+            if ext in (".md", ".txt"):
+                loader = TextLoader(path)
+                try:
+                    docs.extend(loader.load())
+                except Exception as e:
+                    print(f"❌ Failed to load {path}: {e}")
                 continue
-            try:
-                docs.extend(loader.load())
-            except Exception as e:
-                print(f"❌ Failed to load {path}: {e}")
-        self._documents = docs
+
+            if ext == ".pdf":
+                loader = PyPDFLoader(path)
+                try:
+                    docs.extend(loader.load())
+                except Exception as e:
+                    print(f"❌ Failed to load {path}: {e}")
+                continue
+
+            # NEW: CSV / TSV via pandas (one Document per row; JSON page_content)
+            if ext in (".csv", ".tsv"):
+                try:
+                    import pandas as pd  # local import to avoid changing global imports
+                except Exception as e:
+                    print("❌ pandas is required to load CSV/TSV files. Try: pip install pandas")
+                    continue
+
+                delimiter = "\t" if ext == ".tsv" else ","
+                try:
+                    df = pd.read_csv(path, delimiter=delimiter, encoding="utf-8")
+                except UnicodeDecodeError:
+                    # fallback for tricky encodings / malformed lines
+                    try:
+                        df = pd.read_csv(path, delimiter=delimiter, engine="python", on_bad_lines="skip")
+                    except Exception as e:
+                        print(f"❌ Failed to load {path}: {e}")
+                        continue
+                except Exception as e:
+                    print(f"❌ Failed to load {path}: {e}")
+                    continue
+
+                # Create one Document per row; store file + row index in metadata
+                for i, row in df.iterrows():
+                    content = json.dumps(row.to_dict(), ensure_ascii=False)
+                    docs.append(
+                        Document(
+                            page_content=content,
+                            metadata={
+                                "source": path,
+                                "row_index": int(i),
+                                "format": "tsv" if ext == ".tsv" else "csv",
+                            },
+                        )
+                    )
+                continue
+
+            print(f"⚠️ Skipping unsupported file type: {path}")
+
+        self._documents.extend(docs)
+        print(f"📄 Loaded {len(docs)} documents from {len(file_paths)} file(s). Total documents: {len(self._documents)}")
         return self
+
 
     def embed(self):
         assert self._embeddingModel is not None, "embeddingModel not configured"
@@ -102,25 +175,28 @@ class EmbeddingService:
 
         splitter   = RecursiveCharacterTextSplitter(chunk_size=self._chunk_size, chunk_overlap=self._chunk_overlap)
         chunks     = splitter.split_documents(self._documents)
+
+        if os.path.exists(self._persist_path):
+            import shutil
+            print(f"♻️ Overwriting existing index at {self._persist_path}")
+            shutil.rmtree(self._persist_path)
+
         os.makedirs(self._persist_path, exist_ok=True)
         store      = self._adapter.from_documents(chunks, self._embeddings, self._persist_path)
 
-        store_name = type(store).__name__
-        dims       = self._embeddingModel.get_dims()
-        sim        = self._embeddingModel.similarity
-
         self._save_index_meta(
-            store_name = store_name,
-            dims       = dims,
-            sim        = sim,
+            store_name = type(store).__name__,
+            dims       = self._embeddingModel.get_dims(),
+            sim        = self._embeddingModel.similarity,
             model_id   = self._embeddingModel.model_id,
             provider   = self._embeddingModel.provider,
-            extra      = {"adapter": type(self._adapter).__name__}
+            extra      = {"adapter": type(self._adapter).__name__},
         )
 
         self._adapter.persist(store, self._persist_path)
         self._vectorstore = store
         return self
+
 
     def get_vectorstore(self) -> VectorStore:
         if self._vectorstore is None:
